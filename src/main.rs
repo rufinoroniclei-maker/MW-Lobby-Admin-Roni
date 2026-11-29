@@ -1,7 +1,7 @@
 use chrono::Local;
 use cursive::{
     traits::*,
-    views::{Button, ListView, ScrollView, TextView},
+    views::{Button, Dialog, LinearLayout, ListView, Panel, ScrollView, TextView},
     Cursive, CursiveExt,
 };
 use pcap::{Capture, Device};
@@ -157,10 +157,13 @@ fn adicionar_notificacao(siv: &mut Cursive, mensagem: &str) {
 
 fn update_tabela(siv: &mut Cursive, jogadores: &EstadoJogadores, selecionado: &IpSelecionado) {
     let itens: Vec<(String, String)> = if let Ok(mapa) = jogadores.lock() {
-        mapa.values()
+        let mut lista: Vec<Jogador> = mapa.values().cloned().collect();
+        lista.sort_by(|a, b| a.ip.cmp(&b.ip));
+        lista
+            .into_iter()
             .map(|j| {
                 let label = format!("{} | {} | {} | {}", j.ip, j.nick, j.jogo, j.status);
-                (label, j.ip.clone())
+                (label, j.ip)
             })
             .collect()
     } else {
@@ -220,7 +223,7 @@ fn alterar_status_ip(
         };
         adicionar_notificacao(siv, &msg);
     } else {
-        adicionar_notificacao(siv, "Pressione Enter em um jogador na lista para selecionar");
+        adicionar_notificacao(siv, "Pressione Enter num jogador na lista para selecionar");
     }
 }
 
@@ -261,19 +264,28 @@ fn exportar_logs(siv: &mut Cursive, jogadores: &EstadoJogadores) {
 
 fn run_gui(jogadores: EstadoJogadores, regras: RegrasFirewall, selecionado: IpSelecionado) {
     let mut siv = Cursive::default();
+    siv.set_fps(4);
     siv.add_global_callback('q', |s| s.quit());
 
-    siv.add_layer(TextView::new(
-        " [Enter] Selecionar | [b] Bloquear | [r] Liberar | [e] Exportar | [u] Atualizar | [q] Sair ",
-    ));
+    let layout = LinearLayout::vertical()
+        .child(TextView::new(
+            "[Enter] Selecionar | [b] Bloquear | [r] Liberar | [e] Exportar | [u] Atualizar | [q] Sair",
+        ))
+        .child(
+            Panel::new(
+                ScrollView::new(ListView::new().with_name("jogadores")).fixed_size((76, 12)),
+            )
+            .title("Jogadores Detetados"),
+        )
+        .child(
+            Panel::new(
+                ScrollView::new(TextView::new("Pronto.\n").with_name("notificacoes"))
+                    .fixed_size((76, 6)),
+            )
+            .title("Notificações"),
+        );
 
-    siv.add_layer(
-        ScrollView::new(ListView::new().with_name("jogadores")).fixed_size((70, 15)),
-    );
-
-    siv.add_layer(
-        ScrollView::new(TextView::new("").with_name("notificacoes")).fixed_size((70, 8)),
-    );
+    siv.add_layer(Dialog::around(layout).title("Packet Monitor"));
 
     let jog_b = Arc::clone(&jogadores);
     let reg_b = Arc::clone(&regras);
