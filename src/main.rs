@@ -2,7 +2,7 @@ use chrono::Local;
 use cursive::{
     traits::*,
     views::{ListView, ScrollView, TextView},
-    Cursive,
+    Cursive, CursiveExt,
 };
 use pcap::{Capture, Device};
 use regex::Regex;
@@ -24,16 +24,18 @@ struct Jogador {
 
 type EstadoJogadores = Arc<Mutex<HashMap<String, Jogador>>>;
 type RegrasFirewall = Arc<Mutex<HashSet<String>>>;
+type IpSelecionado = Arc<Mutex<Option<String>>>;
 
 fn main() {
     let jogadores: EstadoJogadores = Arc::new(Mutex::new(HashMap::new()));
     let regras_firewall: RegrasFirewall = Arc::new(Mutex::new(HashSet::new()));
+    let selecionado: IpSelecionado = Arc::new(Mutex::new(None));
 
     if let Err(e) = capture_packets(Arc::clone(&jogadores)) {
         eprintln!("Erro ao inicializar captura: {}", e);
     }
 
-    run_gui(jogadores, regras_firewall);
+    run_gui(jogadores, regras_firewall, selecionado);
 }
 
 fn capture_packets(jogadores: EstadoJogadores) -> Result<(), Box<dyn std::error::Error>> {
@@ -145,7 +147,7 @@ fn process_udp_pkt(pkt_data: &[u8], jogadores: &EstadoJogadores) {
     }
 }
 
-fn adicionar_notificacao(siv: &Cursive, mensagem: &str) {
+fn adicionar_notificacao(siv: &mut Cursive, mensagem: &str) {
     let linha = format!("[{}] {}\n", Local::now().format("%H:%M"), mensagem);
     siv.call_on_name("notificacoes", |view: &mut TextView| {
         let atual = view.get_content().source().to_string();
@@ -153,7 +155,7 @@ fn adicionar_notificacao(siv: &Cursive, mensagem: &str) {
     });
 }
 
-fn update_tabela(siv: &mut Cursive, jogadores: &EstadoJogadores) {
+fn update_tabela(siv: &mut Cursive, jogadores: &EstadoJogadores, selecionado: &IpSelecionado) {
     let itens: Vec<(String, String)> = if let Ok(mapa) = jogadores.lock() {
         mapa.values()
             .map(|j| {
@@ -165,10 +167,18 @@ fn update_tabela(siv: &mut Cursive, jogadores: &EstadoJogadores) {
         Vec::new()
     };
 
-    siv.call_on_name("jogadores", |view: &mut ListView<String>| {
+    let sel_ref = Arc::clone(selecionado);
+    siv.call_on_name("jogadores", |view: &mut ListView| {
         view.clear();
         for (label, ip) in itens {
-            view.add_item(label, ip);
+            let ip_clone = ip.clone();
+            let sel = Arc::clone(&sel_ref);
+            view.add_child(&label, move |s: &mut Cursive| {
+                if let Ok(mut guard) = sel.lock() {
+                    *guard = Some(ip_clone.clone());
+                }
+                adicionar_notificacao(s, &format!("Selecionado: {}", ip_clone));
+            });
         }
     });
 }
@@ -177,16 +187,12 @@ fn alterar_status_ip(
     siv: &mut Cursive,
     jogadores: &EstadoJogadores,
     regras: &RegrasFirewall,
+    selecionado: &IpSelecionado,
     bloquear: bool,
 ) {
-    let selecionado = siv
-        .find_name::<ListView<String>>("jogadores")
-        .and_then(|view| {
-            view.selection()
-                .and_then(|idx| view.get_item(idx).map(|(_, ip)| ip.clone()))
-        });
+    let ip_opt = selecionado.lock().ok().and_then(|g| g.clone());
 
-    if let Some(ip) = selecionado {
+    if let Some(ip) = ip_opt {
         if let Ok(mut mapa) = jogadores.lock() {
             if let Some(jogador) = mapa.get_mut(&ip) {
                 jogador.status = if bloquear {
@@ -205,7 +211,7 @@ fn alterar_status_ip(
             }
         }
 
-        update_tabela(siv, jogadores);
+        update_tabela(siv, jogadores, selecionado);
         let msg = if bloquear {
             format!("IP {} marcado como Bloqueado", ip)
         } else {
@@ -213,16 +219,26 @@ fn alterar_status_ip(
         };
         adicionar_notificacao(siv, &msg);
     } else {
-        adicionar_notificacao(siv, "Selecione um jogador na lista primeiro");
+        adicionar_notificacao(siv, "Pressione Enter em um jogador na lista para selecionar");
     }
 }
 
-fn bloquear_ip(siv: &mut Cursive, jogadores: &EstadoJogadores, regras: &RegrasFirewall) {
-    alterar_status_ip(siv, jogadores, regras, true);
+fn bloquear_ip(
+    siv: &mut Cursive,
+    jogadores: &EstadoJogadores,
+    regras: &RegrasFirewall,
+    selecionado: &IpSelecionado,
+) {
+    alterar_status_ip(siv, jogadores, regras, selecionado, true);
 }
 
-fn desbloquear_ip(siv: &mut Cursive, jogadores: &EstadoJogadores, regras: &RegrasFirewall) {
-    alterar_status_ip(siv, jogadores, regras, false);
+fn desbloquear_ip(
+    siv: &mut Cursive,
+    jogadores: &EstadoJogadores,
+    regras: &RegrasFirewall,
+    selecionado: &IpSelecionado,
+) {
+    alterar_status_ip(siv, jogadores, regras, selecionado, false);
 }
 
 fn exportar_logs(siv: &mut Cursive, jogadores: &EstadoJogadores) {
@@ -242,16 +258,16 @@ fn exportar_logs(siv: &mut Cursive, jogadores: &EstadoJogadores) {
     }
 }
 
-fn run_gui(jogadores: EstadoJogadores, regras: RegrasFirewall) {
+fn run_gui(jogadores: EstadoJogadores, regras: RegrasFirewall, selecionado: IpSelecionado) {
     let mut siv = Cursive::default();
     siv.add_global_callback('q', |s| s.quit());
 
     siv.add_layer(TextView::new(
-        " [b] Bloquear | [r] Liberar | [e] Exportar | [u] Atualizar | [q] Sair ",
+        " [Enter] Selecionar | [b] Bloquear | [r] Liberar | [e] Exportar | [u] Atualizar | [q] Sair ",
     ));
 
     siv.add_layer(
-        ScrollView::new(ListView::<String>::new().with_name("jogadores")).fixed_size((70, 15)),
+        ScrollView::new(ListView::new().with_name("jogadores")).fixed_size((70, 15)),
     );
 
     siv.add_layer(
@@ -260,18 +276,21 @@ fn run_gui(jogadores: EstadoJogadores, regras: RegrasFirewall) {
 
     let jog_b = Arc::clone(&jogadores);
     let reg_b = Arc::clone(&regras);
-    siv.add_global_callback('b', move |s| bloquear_ip(s, &jog_b, &reg_b));
+    let sel_b = Arc::clone(&selecionado);
+    siv.add_global_callback('b', move |s| bloquear_ip(s, &jog_b, &reg_b, &sel_b));
 
     let jog_r = Arc::clone(&jogadores);
     let reg_r = Arc::clone(&regras);
-    siv.add_global_callback('r', move |s| desbloquear_ip(s, &jog_r, &reg_r));
+    let sel_r = Arc::clone(&selecionado);
+    siv.add_global_callback('r', move |s| desbloquear_ip(s, &jog_r, &reg_r, &sel_r));
 
     let jog_e = Arc::clone(&jogadores);
     siv.add_global_callback('e', move |s| exportar_logs(s, &jog_e));
 
     let jog_u = Arc::clone(&jogadores);
-    siv.add_global_callback('u', move |s| update_tabela(s, &jog_u));
+    let sel_u = Arc::clone(&selecionado);
+    siv.add_global_callback('u', move |s| update_tabela(s, &jog_u, &sel_u));
 
-    update_tabela(&mut siv, &jogadores);
+    update_tabela(&mut siv, &jogadores, &selecionado);
     siv.run();
 }
