@@ -1,7 +1,7 @@
 use chrono::Local;
 use cursive::{
     traits::*,
-    views::{ListView, ScrollView, TextView},
+    views::{Button, ListView, ScrollView, TextView},
     Cursive, CursiveExt,
 };
 use pcap::{Capture, Device};
@@ -173,12 +173,13 @@ fn update_tabela(siv: &mut Cursive, jogadores: &EstadoJogadores, selecionado: &I
         for (label, ip) in itens {
             let ip_clone = ip.clone();
             let sel = Arc::clone(&sel_ref);
-            view.add_child(&label, move |s: &mut Cursive| {
+            let btn = Button::new(label, move |s: &mut Cursive| {
                 if let Ok(mut guard) = sel.lock() {
                     *guard = Some(ip_clone.clone());
                 }
                 adicionar_notificacao(s, &format!("Selecionado: {}", ip_clone));
             });
+            view.add_child(&ip, btn);
         }
     });
 }
