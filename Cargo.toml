@@ -6,5 +6,5 @@ edition = "2021"
 [dependencies]
 cursive = "0.35"
 regex = "1"
-pcap = "1"
+pcap = "2"
 chrono = "0.4"
