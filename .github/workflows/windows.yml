@@ -23,7 +23,7 @@ jobs:
       - name: Install Npcap SDK for build
         shell: pwsh
         run: |
-          $sdkUrl = "https://npcap.com/dist/npcap-sdk-1.13.zip"
+          $sdkUrl = "https://npcap.com/dist/npcap-sdk-1.17.zip"
           $zipPath = "$env:RUNNER_TEMP\npcap-sdk.zip"
           $extractPath = "$env:RUNNER_TEMP\npcap-sdk"
 
@@ -32,11 +32,12 @@ jobs:
 
           $libDir = Join-Path $extractPath "Lib\x64"
           if (-not (Test-Path $libDir)) {
-            throw "Pasta Lib\\x64 do Npcap SDK não encontrada em $extractPath"
+            throw "Pasta Lib\x64 do Npcap SDK não encontrada em $extractPath"
           }
 
-          "LIB=$libDir;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
-          "$libDir" | Out-File -FilePath $env:GITHUB_PATH -Append
+          $existingLib = if ($env:LIB) { ";$env:LIB" } else { "" }
+          "LIB=$libDir$existingLib" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-L native=$libDir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Build release binary
         run: cargo build --release --target x86_64-pc-windows-msvc
