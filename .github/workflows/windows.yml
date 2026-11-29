@@ -1,0 +1,48 @@
+name: Build Windows EXE
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+
+jobs:
+  build:
+    name: Build Windows x64 (.exe)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Npcap SDK for build
+        shell: pwsh
+        run: |
+          $sdkUrl = "https://npcap.com/dist/npcap-sdk-1.13.zip"
+          $zipPath = "$env:RUNNER_TEMP\npcap-sdk.zip"
+          $extractPath = "$env:RUNNER_TEMP\npcap-sdk"
+
+          Invoke-WebRequest -Uri $sdkUrl -OutFile $zipPath
+          Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
+
+          $libDir = Join-Path $extractPath "Lib\x64"
+          if (-not (Test-Path $libDir)) {
+            throw "Pasta Lib\\x64 do Npcap SDK não encontrada em $extractPath"
+          }
+
+          "LIB=$libDir;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$libDir" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Build release binary
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Upload Windows executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: packet_monitor-windows-x64
+          path: target/x86_64-pc-windows-msvc/release/packet_monitor.exe
